@@ -519,9 +519,9 @@ class _TeacherChatScreenState extends State<TeacherChatScreen> {
           Expanded(child: _buildMessageList()),
           SizedBox(
             height: 80,
-          )
-          // if (_selectedFile != null) _buildFilePreview(),
-          // _buildInputBar(),
+          ),
+          if (_selectedFile != null) _buildFilePreview(),
+          _buildInputBar(),
         ],
       ),
     );

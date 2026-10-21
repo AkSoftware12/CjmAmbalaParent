@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_linkify/flutter_linkify.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
@@ -36,194 +37,189 @@ class _ChatScreenState extends State<StudentChatScreen> with WidgetsBindingObser
 
   final List<MessageModel> _messages = [];
 
-  bool isLoading = false;      // only first-time loader
-  bool isRefreshing = false;   // background refresh flag
-  bool isSending = false;      // prevent multi send
-  bool _isFetching = false;    // prevent overlapping fetch calls
+  bool isLoading = false;    // only first-time loader (jab cache bhi nahi hai)
+  bool isSending = false;    // prevent multi send
+  bool _isFetching = false;  // ✅ ab initial + poll dono ke liye ek hi lock
+  int _fetchSeq = 0;         // purane (stale) responses ignore karne ke liye
+  String? _lastBody;         // ✅ same response aaye to rebuild skip
 
   PlatformFile? selectedFile;
 
   Timer? _pollTimer;
-  bool _isActive = true; // foreground/background
+  bool _isActive = true;
 
   // Replace this with actual logged-in user
   final int currentUserId = 1;
   final String currentUserType = "App\\Models\\Student";
 
+  String get _cacheKey => 'chat_cache_${widget.id}';
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    debugPrint('Chat Id ${widget.id}');
 
-    _fetchMessages(widget.id, initial: true);
-    _startAutoFetch();
+    // ✅ 1) cache turant dikhao  2) server se fetch  3) uske BAAD polling start
+    _loadCached().then((_) async {
+      await _fetchMessages(widget.id, initial: _messages.isEmpty);
+      if (mounted) _startAutoFetch();
+    });
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-
     _pollTimer?.cancel();
     _pollTimer = null;
-
     _scrollController.dispose();
     messageController.dispose();
-
     super.dispose();
   }
 
-  // ✅ Foreground/background detect
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _isActive = state == AppLifecycleState.resumed;
+    // app wapas aaye to turant refresh
+    if (_isActive) _fetchMessages(widget.id);
   }
+
+  // ---------------------------------------------------------------------------
+  // Cache + parsing
+  // ---------------------------------------------------------------------------
+
+  Future<void> _loadCached() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cached = prefs.getString(_cacheKey);
+      if (cached == null || !mounted) return;
+
+      final list = _parse(cached);
+      if (list.isNotEmpty) {
+        _lastBody = cached;
+        setState(() {
+          _messages
+            ..clear()
+            ..addAll(list.reversed);
+        });
+      }
+    } catch (_) {
+      // cache kharab ho to ignore
+    }
+  }
+
+  List<MessageModel> _parse(String body) {
+    try {
+      final data = json.decode(body);
+      final List raw = (data['messages'] ?? []) as List;
+      return raw
+          .map((e) => MessageModel.fromJson((e as Map).cast<String, dynamic>()))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Polling
+  // ---------------------------------------------------------------------------
 
   void _startAutoFetch() {
     _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
-      if (!_isActive) return;      // background me hit mat karo
-      if (_isFetching) return;     // overlapping avoid
-      if (isSending) return;       // ✅ sending ke time refresh mat karo (optimistic wipe avoid)
-
-      _isFetching = true;
-      try {
-        await _fetchMessages(widget.id);
-      } finally {
-        _isFetching = false;
-      }
+    _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (!_isActive || _isFetching || isSending) return;
+      _fetchMessages(widget.id);
     });
   }
 
   void _scrollToBottom() {
     if (!_scrollController.hasClients) return;
     _scrollController.animateTo(
-      0, // ✅ reverse:true => bottom is offset 0
+      0, // reverse:true => bottom is offset 0
       duration: const Duration(milliseconds: 250),
       curve: Curves.easeOut,
     );
   }
 
-  // ✅ fetch with: initial loader + safe empty guard + newest-first
   Future<void> _fetchMessages(int id, {bool initial = false}) async {
-    if (!mounted) return;
+    // ✅ ek time pe ek hi fetch — ab poll initial response ko discard nahi karega
+    if (!mounted || _isFetching) return;
+    _isFetching = true;
+    final seq = ++_fetchSeq;
 
-    setState(() {
-      if (initial) {
-        isLoading = true;
-      } else {
-        isRefreshing = true;
-      }
-    });
-
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token');
-
-    if (token == null) {
-      if (!mounted) return;
-      setState(() {
-        isLoading = false;
-        isRefreshing = false;
-      });
-      _showErrorSnackBar('No authentication token found');
-      return;
-    }
+    if (initial) setState(() => isLoading = true);
 
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('token');
+
+      if (token == null) {
+        _showErrorSnackBar('No authentication token found');
+        return;
+      }
+
+      final sw = Stopwatch()..start();
       final response = await http.get(
         Uri.parse('${ApiRoutes.getUserMessagesConversation}$id'),
-        headers: {'Authorization': 'Bearer $token'},
-      );
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Accept': 'application/json',
+        },
+      ).timeout(const Duration(seconds: 20));
+      debugPrint('FETCH ${response.statusCode} in ${sw.elapsedMilliseconds}ms');
 
-      if (!mounted) return;
+      // unmounted / newer request / send chal raha hai => ignore
+      if (!mounted || seq != _fetchSeq || isSending) return;
+      if (response.statusCode != 200) return;
 
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        final List messagesJson = (data['messages'] ?? []) as List;
+      // ✅ kuch naya nahi aaya => setState hi mat karo (smooth scrolling)
+      if (response.body == _lastBody) return;
 
-        print(' Chat $id');
+      final parsed = _parse(response.body);
 
-        final parsed = messagesJson
-            .map((e) => MessageModel.fromJson((e as Map).cast<String, dynamic>()))
-            .toList();
+      // backend temporary empty => keep old messages
+      if (parsed.isEmpty && _messages.isNotEmpty) return;
 
-        // ✅ backend temporary empty => keep old messages
-        if (parsed.isEmpty && _messages.isNotEmpty) {
-          setState(() {
-            isLoading = false;
-            isRefreshing = false;
-          });
-          return;
-        }
+      _lastBody = response.body;
+      prefs.setString(_cacheKey, response.body); // ✅ agli baar instant dikhega
 
-        // ✅ keep newest-first (best with reverse:true)
-        final newestFirst = parsed.reversed.toList();
-
-        // ✅ if sending, don't wipe optimistic
-        if (isSending) {
-          setState(() {
-            isLoading = false;
-            isRefreshing = false;
-          });
-          return;
-        }
-
-        setState(() {
-          _messages
-            ..clear()
-            ..addAll(newestFirst);
-
-          isLoading = false;
-          isRefreshing = false;
-        });
-      } else {
-        setState(() {
-          isLoading = false;
-          isRefreshing = false;
-        });
-      }
-    } catch (_) {
-      if (!mounted) return;
       setState(() {
-        isLoading = false;
-        isRefreshing = false;
+        _messages
+          ..clear()
+          ..addAll(parsed.reversed); // newest-first for reverse:true
       });
+    } catch (e) {
+      debugPrint('FETCH error: $e'); // network error — purane messages dikhte rahenge
+    } finally {
+      _isFetching = false;
+      if (mounted && isLoading) setState(() => isLoading = false);
     }
   }
 
-  // ✅ Pick a file
+  // ---------------------------------------------------------------------------
+  // File pick + send
+  // ---------------------------------------------------------------------------
+
   Future<void> _pickFile() async {
     try {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.any,
         allowMultiple: false,
+        withData: kIsWeb, // web pe path null hota hai, bytes chahiye
       );
 
       if (result != null && result.files.isNotEmpty) {
         if (!mounted) return;
-        setState(() {
-          selectedFile = result.files.first;
-        });
+        setState(() => selectedFile = result.files.first);
       }
     } catch (e) {
       _showErrorSnackBar('Error picking file: $e');
     }
   }
 
-  // ✅ send wrapper (prevent double click)
   Future<void> handleSend() async {
     if (isSending) return;
-    setState(() => isSending = true);
 
-    await _sendMessage();
-
-    if (mounted) {
-      setState(() => isSending = false);
-    }
-  }
-
-
-  Future<void> _sendMessage() async {
-    // ✅ Line breaks preserve
     final text = messageController.text
         .replaceAll('\r\n', '\n')
         .replaceAll('\r', '\n')
@@ -234,96 +230,155 @@ class _ChatScreenState extends State<StudentChatScreen> with WidgetsBindingObser
       return;
     }
 
-    if (currentUserType != "App\\Models\\Student") {
-      _showErrorSnackBar('Only students can send messages');
-      return;
-    }
+    setState(() => isSending = true);
+    final ok = await _sendMessage(text);
 
+    if (!mounted) return;
+    setState(() => isSending = false);
+
+    if (ok) {
+      _lastBody = null; // ✅ force refresh, taaki optimistic message replace ho jaye
+      await _fetchMessages(widget.id);
+    }
+  }
+
+  /// true = server ne message accept kiya
+  Future<bool> _sendMessage(String text) async {
     final prefs = await SharedPreferences.getInstance();
     final token = prefs.getString('token');
 
     if (token == null) {
       _showErrorSnackBar('No authentication token found');
-      return;
+      return false;
     }
 
     final fileToSend = selectedFile;
 
-    // ✅ Optimistic UI
+    // Optimistic UI
     final optimistic = MessageModel(
       senderId: currentUserId,
       senderType: currentUserType,
       senderName: "Me",
-      body: text, // multiline safe
+      body: text,
       attachmentUrl: fileToSend != null ? "uploading" : null,
       createdAt: DateTime.now().toIso8601String(),
       seenByReceiver: "0",
     );
 
-    if (mounted) {
-      setState(() {
-        _messages.insert(0, optimistic);
-        messageController.clear();
-        selectedFile = null;
-      });
-      _scrollToBottom();
-    }
+    setState(() {
+      _messages.insert(0, optimistic);
+      messageController.clear();
+      selectedFile = null;
+    });
+    _scrollToBottom();
 
     try {
-      final uri = Uri.parse(ApiRoutes.sendMessage);
-      final request = http.MultipartRequest('POST', uri);
+      final request = http.MultipartRequest('POST', Uri.parse(ApiRoutes.sendMessage));
 
-      request.headers['Authorization'] = 'Bearer $token';
+      request.headers.addAll({
+        'Authorization': 'Bearer $token',
+        'Accept': 'application/json',
+      });
 
-      request.fields['receivers[]'] = 'user_${widget.msgSendId}';
-
-      // ✅ Important — multiline message send
+      request.fields['receivers[]'] = widget.msgSendId;
       request.fields['body'] = text;
 
-      if (fileToSend != null && fileToSend.path != null) {
-        request.files.add(
-          await http.MultipartFile.fromPath(
+      if (fileToSend != null) {
+        if (fileToSend.path != null && !kIsWeb) {
+          request.files.add(await http.MultipartFile.fromPath(
             'attachment',
             fileToSend.path!,
             filename: fileToSend.name,
-          ),
-        );
+          ));
+        } else if (fileToSend.bytes != null) {
+          request.files.add(http.MultipartFile.fromBytes(
+            'attachment',
+            fileToSend.bytes!,
+            filename: fileToSend.name,
+          ));
+        }
       } else {
         request.fields['attachment'] = '';
       }
 
-      final response = await request.send();
+      final streamed = await request.send().timeout(const Duration(seconds: 60));
+      final response = await http.Response.fromStream(streamed);
 
-      if (!mounted) return;
+      debugPrint('SEND ${response.statusCode}: ${response.body}');
 
-      if (response.statusCode == 200 || response.statusCode == 201) {
-        await _fetchMessages(widget.id);
-      } else {
-        _showErrorSnackBar('Failed to send message: ${response.statusCode}');
-        await _fetchMessages(widget.id);
+      bool success = response.statusCode == 200 || response.statusCode == 201;
+      String? serverMsg;
+      try {
+        final data = json.decode(response.body);
+        if (data is Map) {
+          serverMsg = data['message']?.toString();
+          if (data['status'] != null && data['status'] != 'success') success = false;
+        }
+      } catch (_) {
+        success = false; // JSON nahi aaya => login page / HTML
       }
+
+      if (!success) {
+        _rollback(optimistic, text, fileToSend);
+        _showErrorSnackBar(serverMsg ?? 'Failed to send message (${response.statusCode})');
+        return false;
+      }
+      return true;
     } catch (e) {
+      _rollback(optimistic, text, fileToSend);
       _showErrorSnackBar('Error sending message: $e');
-      await _fetchMessages(widget.id);
+      return false;
     }
   }
+
+  void _rollback(MessageModel optimistic, String text, PlatformFile? file) {
+    if (!mounted) return;
+    setState(() {
+      _messages.remove(optimistic);
+      if (messageController.text.isEmpty) messageController.text = text;
+      selectedFile ??= file;
+    });
+  }
+
   void _showErrorSnackBar(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: Colors.redAccent,
-      ),
+      SnackBar(content: Text(message), backgroundColor: Colors.redAccent),
     );
   }
+
+  Future<void> _openAttachment(String? rawUrl) async {
+    if (rawUrl == null || rawUrl.trim().isEmpty) return;
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null || !uri.hasScheme) return;
+
+    try {
+      final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!launched) await launchUrl(uri, mode: LaunchMode.platformDefault);
+    } catch (_) {
+      try {
+        await launchUrl(uri, mode: LaunchMode.platformDefault);
+      } catch (_) {
+        _showErrorSnackBar('Could not open attachment');
+      }
+    }
+  }
+
+  Future<void> _onOpen(LinkableElement link) async {
+    if (!await launchUrl(Uri.parse(link.url))) {
+      _showErrorSnackBar('Could not launch ${link.url}');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // UI
+  // ---------------------------------------------------------------------------
 
   Widget _buildMessage(MessageModel message, bool isMe) {
     final isUploading = message.attachmentUrl == "uploading";
 
     return Padding(
-      padding: isMe
-          ? EdgeInsets.only(left: 25.sp)
-          : EdgeInsets.only(right: 25.sp),
+      padding: isMe ? EdgeInsets.only(left: 25.sp) : EdgeInsets.only(right: 25.sp),
       child: Align(
         alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
         child: Container(
@@ -346,41 +401,31 @@ class _ChatScreenState extends State<StudentChatScreen> with WidgetsBindingObser
             ],
           ),
           child: Column(
-            crossAxisAlignment:
-            isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+            crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
             children: [
-              SelectableLinkify(
-                text:  message.body,
-                onOpen: _onOpen,
-                style: TextStyle(
-                  fontSize: 14.sp,
-                  height: 1.45,
-                  // fontWeight: FontWeight.normal,
-                  color: isMe ? Colors.black : Colors.black87,
+              if (message.body.isNotEmpty)
+                SelectableLinkify(
+                  text: message.body,
+                  onOpen: _onOpen,
+                  style: TextStyle(
+                    fontSize: 14.sp,
+                    height: 1.45,
+                    color: isMe ? Colors.black : Colors.black87,
+                  ),
+                  linkStyle: TextStyle(
+                    color: Colors.blue,
+                    fontSize: 14.sp,
+                    height: 1.45,
+                    fontWeight: FontWeight.bold,
+                    decoration: TextDecoration.underline,
+                  ),
                 ),
-                linkStyle: TextStyle(
-                  color: Colors.blue,
-                  fontSize: 14.sp,
-                  height: 1.45,
-                  fontWeight: FontWeight.bold,
-                  decoration: TextDecoration.underline,
-                ),
-              ),
-
-
-              // Text(
-              //   message.body,
-              //   style: TextStyle(
-              //     color: isMe ? Colors.black : Colors.black87,
-              //     fontSize: 16,
-              //   ),
-              // ),
               if (isUploading) ...[
                 const SizedBox(height: 6),
-                Text(
+                const Text(
                   "Uploading...",
                   style: TextStyle(
-                    color: isMe ? Colors.white70 : Colors.black54,
+                    color: Colors.black54,
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                   ),
@@ -391,48 +436,9 @@ class _ChatScreenState extends State<StudentChatScreen> with WidgetsBindingObser
                   message.attachmentUrl!.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 GestureDetector(
-                  onTap: () async {
-                    final rawUrl = message.attachmentUrl;
-
-                    if (rawUrl == null || rawUrl.trim().isEmpty) {
-                      return;
-                    }
-
-                    final uri = Uri.tryParse(rawUrl.trim());
-
-                    if (uri == null || !uri.hasScheme) {
-                      return;
-                    }
-
-                    try {
-                      final launched = await launchUrl(
-                        uri,
-                        mode: LaunchMode.externalApplication,
-                      );
-
-                      if (!launched) {
-                        // Fallback: in-app browser
-                        final fallback = await launchUrl(
-                          uri,
-                          mode: LaunchMode.platformDefault,
-                        );
-
-                        if (!fallback) {
-                        }
-                      }
-                    } catch (e) {
-                      try {
-                        await launchUrl(
-                          uri,
-                          mode: LaunchMode.platformDefault,
-                        );
-                      } catch (_) {
-                      }
-                    }
-                  },
+                  onTap: () => _openAttachment(message.attachmentUrl),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     decoration: BoxDecoration(
                       color: isMe ? Colors.grey[200] : Colors.blue[50],
                       borderRadius: BorderRadius.circular(8),
@@ -440,11 +446,8 @@ class _ChatScreenState extends State<StudentChatScreen> with WidgetsBindingObser
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          Icons.attachment,
-                          size: 16,
-                          color: isMe ? Colors.black : Colors.blueAccent,
-                        ),
+                        Icon(Icons.attachment,
+                            size: 16, color: isMe ? Colors.black : Colors.blueAccent),
                         const SizedBox(width: 4),
                         Text(
                           'View Attachment',
@@ -476,21 +479,7 @@ class _ChatScreenState extends State<StudentChatScreen> with WidgetsBindingObser
       ),
     );
   }
-  Future<void> _onOpen(LinkableElement link) async {
-    if (!await launchUrl(Uri.parse(link.url))) {
-      throw Exception('Could not launch ${link.url}');
-    }
-  }
-  String safeUrl(String url) {
-    final uri = Uri.parse(url.trim());
 
-    return Uri(
-      scheme: uri.scheme,
-      host: uri.host,
-      pathSegments: uri.pathSegments,
-      query: uri.query,
-    ).toString();
-  }
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -510,7 +499,6 @@ class _ChatScreenState extends State<StudentChatScreen> with WidgetsBindingObser
             ),
             Expanded(
               child: Column(
-                mainAxisAlignment: MainAxisAlignment.start,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
@@ -523,10 +511,7 @@ class _ChatScreenState extends State<StudentChatScreen> with WidgetsBindingObser
                   ),
                   Text(
                     '(${widget.designation})',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 12.sp,
-                    ),
+                    style: TextStyle(color: Colors.white, fontSize: 12.sp),
                   ),
                 ],
               ),
@@ -547,7 +532,7 @@ class _ChatScreenState extends State<StudentChatScreen> with WidgetsBindingObser
               reverse: true,
               itemCount: _messages.length,
               itemBuilder: (context, index) {
-                final message = _messages[index]; // ✅ fixed (no double reverse)
+                final message = _messages[index];
                 final isMe = message.senderType == currentUserType;
                 return _buildMessage(message, isMe);
               },
@@ -558,8 +543,7 @@ class _ChatScreenState extends State<StudentChatScreen> with WidgetsBindingObser
               child: Card(
                 color: Colors.grey.shade200,
                 child: Padding(
-                  padding:
-                  const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
                   child: Row(
                     children: [
                       IconButton(
@@ -583,45 +567,50 @@ class _ChatScreenState extends State<StudentChatScreen> with WidgetsBindingObser
                           child: Row(
                             children: [
                               Expanded(
-                                  child:TextField(
-                                    controller: messageController,
-                                    // focusNode: _focusNode,
-                                    // enabled: !_isSending,
-                                    maxLines: null,
-                                    keyboardType: TextInputType.multiline,
-                                    textCapitalization: TextCapitalization.sentences,
-                                    style:
-                                    TextStyle(fontSize: 14.sp, color: Colors.black87),
-                                    decoration: InputDecoration(
-                                      hintText: 'Type a message...',
-                                      hintStyle: TextStyle(
-                                          color: Colors.grey.shade400, fontSize: 14.sp),
-                                      border: InputBorder.none,
-                                      isDense: true,
-                                      contentPadding:
-                                      const EdgeInsets.symmetric(vertical: 6),
-                                    ),
-                                  )
-
-                                // TextField(
-                                //   controller: messageController,
-                                //   enabled: !isSending,
-                                //   decoration: const InputDecoration(
-                                //     hintText: 'Type a message...',
-                                //     border: InputBorder.none,
-                                //   ),
-                                // ),
+                                child: TextField(
+                                  controller: messageController,
+                                  minLines: 1,
+                                  maxLines: 5,
+                                  keyboardType: TextInputType.multiline,
+                                  textCapitalization: TextCapitalization.sentences,
+                                  style: TextStyle(fontSize: 14.sp, color: Colors.black87),
+                                  decoration: InputDecoration(
+                                    hintText: 'Type a message...',
+                                    hintStyle: TextStyle(
+                                        color: Colors.grey.shade400, fontSize: 14.sp),
+                                    border: InputBorder.none,
+                                    isDense: true,
+                                    contentPadding: const EdgeInsets.symmetric(vertical: 6),
+                                  ),
+                                ),
                               ),
                               if (selectedFile != null)
-                                Padding(
-                                  padding: const EdgeInsets.only(left: 8.0),
-                                  child: Text(
-                                    selectedFile!.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.black54,
-                                      fontSize: 12,
+                                Flexible(
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(left: 8.0),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            selectedFile!.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                                color: Colors.black54, fontSize: 12),
+                                          ),
+                                        ),
+                                        GestureDetector(
+                                          onTap: isSending
+                                              ? null
+                                              : () => setState(() => selectedFile = null),
+                                          child: const Padding(
+                                            padding: EdgeInsets.only(left: 4),
+                                            child: Icon(Icons.close,
+                                                size: 16, color: Colors.black54),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
@@ -633,22 +622,17 @@ class _ChatScreenState extends State<StudentChatScreen> with WidgetsBindingObser
                       CircleAvatar(
                         backgroundColor: AppColors.primary,
                         child: isSending
-                            ? const Padding(
-                          padding: EdgeInsets.all(10),
-                          child: SizedBox(
-                            height: 16,
-                            width: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              valueColor: AlwaysStoppedAnimation(
-                                  Colors.white),
-                            ),
+                            ? const SizedBox(
+                          height: 16,
+                          width: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            valueColor: AlwaysStoppedAnimation(Colors.white),
                           ),
                         )
                             : IconButton(
-                          icon: const Icon(Icons.send,
-                              color: Colors.white),
-                          onPressed: _sendMessage, // ✅ fixed
+                          icon: const Icon(Icons.send, color: Colors.white),
+                          onPressed: handleSend,
                         ),
                       ),
                     ],
@@ -683,13 +667,12 @@ class MessageModel {
 
   factory MessageModel.fromJson(Map<String, dynamic> json) {
     return MessageModel(
-      senderId: json['sender_id'] ?? 0,
+      senderId: int.tryParse('${json['sender_id']}') ?? 0,
       senderType: (json['sender_type'] ?? '').toString(),
       senderName: (json['sender_name'] ?? 'Unknown').toString(),
       body: (json['body'] ?? '').toString(),
       attachmentUrl: json['attachment_url']?.toString(),
-      createdAt:
-      (json['created_at'] ?? DateTime.now().toIso8601String()).toString(),
+      createdAt: (json['created_at'] ?? DateTime.now().toIso8601String()).toString(),
       seenByReceiver: (json['seen_by_receiver'] ?? '').toString(),
     );
   }
