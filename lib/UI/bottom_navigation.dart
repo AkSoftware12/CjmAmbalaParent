@@ -20,6 +20,7 @@ import 'Assignment/assignment.dart';
 import 'Attendance/AttendanceScreen.dart';
 import 'Auth/login_screen.dart';
 import 'Auth/login_student_userlist.dart';
+import 'DashboardMessage/dashboard_massage.dart';
 import 'EbooksScreen/Ebooks/ebooks.dart' hide ApiRoutes;
 import 'Fees/FeesScreen.dart';
 import 'Fees/TuitionFeeCertificate/tuition_fee_certificate.dart';
@@ -34,6 +35,7 @@ import 'ActivityCalendar/activity_calendar.dart';
 import 'NepActivities/nep_activities.dart';
 import 'Notice/notice.dart';
 import 'Profile/ProfileScreen.dart';
+import 'SmsGroup/GroupList/student_sms_group_list.dart';
 import 'StudentMsg/StudentTabScreen/student_tab_screen.dart';
 import 'TimeTable/time_table.dart';
 import 'TransactionLibrary/transaction_library.dart';
@@ -63,6 +65,8 @@ class _BottomNavBarScreenState extends State<BottomNavBarScreen> {
 
   // ✅✅✅ COUNTS for drawer badges
   int? messageCount;
+  int? totalmessageCount;
+  int? smsCount;
   int? vacanciesCount;
   int? feesCount;
   int? assignmentCount;
@@ -70,6 +74,7 @@ class _BottomNavBarScreenState extends State<BottomNavBarScreen> {
   int? achivementCount;
   int? videoCount;
   int? noticeCount;
+  bool groupMessageStatus = false;
 
   // List of screens
   final List<Widget> _screens = [
@@ -81,6 +86,7 @@ class _BottomNavBarScreenState extends State<BottomNavBarScreen> {
   ];
 
   void _onItemTapped(int index) {
+    if (index == _selectedIndex) return;
     setState(() => _selectedIndex = index);
   }
 
@@ -118,7 +124,7 @@ class _BottomNavBarScreenState extends State<BottomNavBarScreen> {
     print("Token: $token");
 
     if (token == null) {
-      _showLoginDialog();
+      // _showLoginDialog();
       return;
     }
 
@@ -144,7 +150,7 @@ class _BottomNavBarScreenState extends State<BottomNavBarScreen> {
         isLoading = false;
       });
     } else {
-      _showLoginDialog();
+      // _showLoginDialog();
     }
   }
 
@@ -184,6 +190,8 @@ class _BottomNavBarScreenState extends State<BottomNavBarScreen> {
 
           // ✅ counts (safe)
           messageCount = _toInt(data['message_count']);
+          totalmessageCount = _toInt(data['total_message']);
+          smsCount = _toInt(data['group_message_unread']);
           vacanciesCount = _toInt(data['vacancies_count']);
           assignmentCount = _toInt(data['assignment_count']);
           feesCount = _toInt(data['fee_count']);
@@ -198,9 +206,15 @@ class _BottomNavBarScreenState extends State<BottomNavBarScreen> {
           videoCount = data.containsKey('video_count')
               ? _toInt(data['video_count'])
               : (videoCount ?? 0);
-          noticeCount = data.containsKey('notice')
-              ? _toInt(data['notice'])
+          noticeCount = data.containsKey('unread_group_notication')
+              ? _toInt(data['unread_group_notication'])
               : (noticeCount ?? 0);
+
+          // ✅ group_message_status (bool / "true" / 1 sab handle)
+          final rawStatus = data['group_message_status'] ?? decoded['group_message_status'];
+          groupMessageStatus = rawStatus == true ||
+              rawStatus.toString().toLowerCase() == 'true' ||
+              rawStatus.toString() == '1';
         });
       }
     } catch (e) {
@@ -909,10 +923,10 @@ class _BottomNavBarScreenState extends State<BottomNavBarScreen> {
                             ),
                             _divider(),
 
-                            // ✅ Messages (BADGE)
+                            // ✅ Messages (BADGE) — group_message_status ke hisaab se screen
                             _drawerTile(
                               title: 'Messages',
-                              badgeValue: messageCount ?? 0,
+                              badgeValue: totalmessageCount ?? 0,
                               iconBox: Container(
                                 height: 20,
                                 width: 20,
@@ -921,20 +935,79 @@ class _BottomNavBarScreenState extends State<BottomNavBarScreen> {
                               ),
                               onTap: () async {
                                 Navigator.pop(context);
+
                                 await Navigator.push(
                                   context,
                                   MaterialPageRoute(
-                                    builder: (context) => StudentMsgTabScreen(
-                                      messageSendPermissionsApp:
-                                          messageSendPermissionsApp,
-                                    ),
+                                    builder: (context) => groupMessageStatus
+                                    // ✅ true → purana screen
+                                        ? DashboardMessageScreen(
+                                      messageSendPermissionsApp: messageSendPermissionsApp,
+                                    )
+                                    // ✅ false → nayi screen
+                                        :  StudentMsgTabScreen(
+                                      messageSendPermissionsApp: messageSendPermissionsApp,
+                                    ), // 👈 yaha apni nayi screen lagao
                                   ),
                                 );
+
                                 if (!mounted) return;
                                 await _refreshCounts();
                               },
                             ),
+
+                            // ✅ Messages (BADGE)
+                            // _drawerTile(
+                            //   title: 'Messages',
+                            //   badgeValue: totalmessageCount ?? 0,
+                            //   iconBox: Container(
+                            //     height: 20,
+                            //     width: 20,
+                            //     color: AppColors.primary,
+                            //     child: Image.asset('assets/message_home.png'),
+                            //   ),
+                            //   onTap: () async {
+                            //     Navigator.pop(context);
+                            //     await Navigator.push(
+                            //       context,
+                            //       MaterialPageRoute(
+                            //         builder: (context) =>  DashboardMessageScreen(
+                            //         messageSendPermissionsApp: messageSendPermissionsApp,
+                            //       ),
+                            //       ),
+                            //     );
+                            //     if (!mounted) return;
+                            //     await _refreshCounts();
+                            //
+                            //
+                            //   },
+                            // ),
                             _divider(),
+
+                            // // ✅ Messages (BADGE)
+                            // _drawerTile(
+                            //   title: 'Sms Group',
+                            //   badgeValue: smsCount ?? 0,
+                            //   iconBox: Container(
+                            //     height: 20,
+                            //     width: 20,
+                            //     color: AppColors.primary,
+                            //     child: const Icon(
+                            //       Icons.groups,
+                            //       size: 25,
+                            //       color: Colors.white,
+                            //     ),
+                            //   ),
+                            //   onTap: () async {
+                            //     Navigator.pop(context);
+                            //     await Navigator.push(context, MaterialPageRoute(
+                            //       builder: (_) => const StudentGroupListScreen(),
+                            //     ));
+                            //     if (!mounted) return;
+                            //     await _refreshCounts();
+                            //   },
+                            // ),
+                            // _divider(),
 
 
                             _drawerTile(

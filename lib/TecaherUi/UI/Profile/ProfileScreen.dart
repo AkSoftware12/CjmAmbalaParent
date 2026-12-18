@@ -10,6 +10,7 @@ import 'dart:convert';
 import '../../../UI/Auth/login_student_userlist.dart';
 import '../../../UI/LogoutUserList/logout_user_list.dart';
 import '../../../constants.dart';
+import '../../../utils/session_guard.dart';
 import '/UI/Auth/login_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -34,6 +35,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       vsync: this,
     );
     fetchProfileData();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      SessionGuard.check(context);
+    });
   }
 
   @override
@@ -47,10 +52,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     final token = prefs.getString('teachertoken');
     print("token: $token");
 
-    if (token == null) {
-      _showLoginDialog();
-      return;
-    }
+    // if (token == null) {
+    //   _showLoginDialog();
+    //   return;
+    // }
 
     final response = await http.get(
       Uri.parse(ApiRoutes.getTeacheProfile),
@@ -66,9 +71,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
         _controller.forward(); // Start animation once data is loaded
       });
     } else {
-      _showLoginDialog();
+      // _showLoginDialog();
     }
   }
+
 
   void _showLoginDialog() {
     showCupertinoDialog(

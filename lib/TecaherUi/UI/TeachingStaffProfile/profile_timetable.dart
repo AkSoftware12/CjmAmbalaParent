@@ -3,6 +3,7 @@ import 'package:avi/constants.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
 
 // ─────────────────────────────────────────────
 // THEME COLORS
@@ -48,6 +49,31 @@ class TimetableSlot {
 }
 
 // ─────────────────────────────────────────────
+// DOCUMENT MODEL
+// ─────────────────────────────────────────────
+class StaffDocument {
+  final String title;
+  final String url;
+
+  StaffDocument({required this.title, required this.url});
+
+  factory StaffDocument.fromJson(Map<String, dynamic> json) => StaffDocument(
+    title: (json['title'] ?? '').toString(),
+    url: (json['url'] ?? '').toString(),
+  );
+
+  String get extension {
+    final path = Uri.tryParse(url)?.path ?? url;
+    final dot = path.lastIndexOf('.');
+    return dot == -1 ? '' : path.substring(dot + 1).toLowerCase();
+  }
+
+  bool get isImage =>
+      ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'].contains(extension);
+  bool get isPdf => extension == 'pdf';
+}
+
+// ─────────────────────────────────────────────
 // STAFF MODEL
 // ─────────────────────────────────────────────
 class StaffModel {
@@ -77,6 +103,7 @@ class StaffModel {
   final String? fsName;
   final String? fsRelation;
   final String? fsPhone;
+  final List<StaffDocument> documents;
 
   StaffModel({
     required this.id,
@@ -105,6 +132,7 @@ class StaffModel {
     this.fsName,
     this.fsRelation,
     this.fsPhone,
+    this.documents = const [],
   });
 
   String get fullName {
@@ -145,6 +173,11 @@ class StaffModel {
       fsName: j['fs_name']??'',
       fsRelation: j['fs_relation']??'',
       fsPhone: j['fs_phone']??'',
+      documents: (j['documents'] as List<dynamic>? ?? [])
+          .whereType<Map<String, dynamic>>()
+          .map((e) => StaffDocument.fromJson(e))
+          .where((d) => d.url.isNotEmpty)
+          .toList(),
     );
   }
 }
@@ -176,7 +209,7 @@ class _StaffProfileScreenState extends State<StaffProfileScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
     _fetchData();
   }
 
@@ -266,6 +299,7 @@ class _StaffProfileScreenState extends State<StaffProfileScreen>
             children: [
               _PersonalDetailsTab(staff: _staff!),
               _TimetableTab(slots: _timetable),
+              _DocumentsTab(documents: _staff!.documents),
             ],
           ),
         ),
@@ -342,7 +376,7 @@ class _StaffProfileScreenState extends State<StaffProfileScreen>
           children: [
             TextSpan(text: '$label  '),
             TextSpan(
-              text: value,
+              text: value.trim().isEmpty ? 'N/A' : value,
               style: const TextStyle(
                 color: kValueColor,
                 fontWeight: FontWeight.w600,
@@ -356,7 +390,7 @@ class _StaffProfileScreenState extends State<StaffProfileScreen>
 
   // ── BOTTOM TAB BAR — exactly like screenshot ──
   Widget _buildBottomTabBar() {
-    final labels = ['Personal Details','Timetable'];
+    final labels = ['Personal Details', 'Timetable', 'Documents'];
     return Container(
       color: Colors.grey.shade300,
       child: Column(
@@ -409,14 +443,14 @@ class _StaffProfileScreenState extends State<StaffProfileScreen>
     );
   }
 
+  // Format: dd-MM-yyyy  (e.g. 01-10-2021)
   String _fmt(String raw) {
-    try {
-      final p = raw.split('-');
-      if (p.length < 3) return raw;
-      const m = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-        'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-      return '${p[2]}-${m[int.tryParse(p[1]) ?? 0]}-${p[0]}';
-    } catch (_) { return raw; }
+    if (raw.isEmpty) return raw;
+    final d = DateTime.tryParse(raw);
+    if (d == null) return raw;
+    final dd = d.day.toString().padLeft(2, '0');
+    final mm = d.month.toString().padLeft(2, '0');
+    return '$dd-$mm-${d.year}';
   }
 }
 
@@ -473,8 +507,6 @@ class _PersonalDetailsTab extends StatelessWidget {
               value: staff.permanentAddress ?? ''),
           _TwoColItem(label: 'National Teacher ID', value: ''),
         ]),
-        _divider(),
-        _singleSection('State Teacher ID:', ''),
         const SizedBox(height: 20),
       ],
     );
@@ -498,11 +530,13 @@ class _PersonalDetailsTab extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  item.value.isEmpty ? '' : item.value,
+                  item.value.trim().isEmpty ? 'N/A' : item.value,
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
-                    color: item.isLink ? kLinkColor : kValueColor,
+                    color: (item.isLink && item.value.trim().isNotEmpty)
+                        ? kLinkColor
+                        : kValueColor,
                   ),
                 ),
               ],
@@ -524,7 +558,7 @@ class _PersonalDetailsTab extends StatelessWidget {
               style: const TextStyle(fontSize: 12, color: kLabelColor)),
           const SizedBox(height: 3),
           Text(
-            value,
+            value.trim().isEmpty ? 'N/A' : value,
             style: const TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
@@ -543,14 +577,14 @@ class _PersonalDetailsTab extends StatelessWidget {
     endIndent: 0,
   );
 
+  // Format: dd-MM-yyyy  (e.g. 01-10-2021)
   String _fmt(String raw) {
-    try {
-      final p = raw.split('-');
-      if (p.length < 3) return raw;
-      const m = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-        'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-      return '${p[2]}-${m[int.tryParse(p[1]) ?? 0]}-${p[0]}';
-    } catch (_) { return raw; }
+    if (raw.isEmpty) return raw;
+    final d = DateTime.tryParse(raw);
+    if (d == null) return raw;
+    final dd = d.day.toString().padLeft(2, '0');
+    final mm = d.month.toString().padLeft(2, '0');
+    return '$dd-$mm-${d.year}';
   }
 }
 
@@ -757,3 +791,164 @@ class _TimetableTabState extends State<_TimetableTab> {
   }
 }
 
+// ─────────────────────────────────────────────
+// TAB 3 — DOCUMENTS
+// ─────────────────────────────────────────────
+class _DocumentsTab extends StatelessWidget {
+  final List<StaffDocument> documents;
+  const _DocumentsTab({required this.documents});
+
+  Future<void> _openExternal(BuildContext context, String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null ||
+        !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Document open nahi ho paya')),
+        );
+      }
+    }
+  }
+
+  void _onTap(BuildContext context, StaffDocument doc) {
+    if (doc.isImage) {
+      _showImagePreview(context, doc);
+    } else {
+      _openExternal(context, doc.url);
+    }
+  }
+
+  void _showImagePreview(BuildContext context, StaffDocument doc) {
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        insetPadding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              color: kPrimary,
+              padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      doc.title.isEmpty ? 'Document' : doc.title,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 15),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.open_in_new, color: Colors.white),
+                    onPressed: () => _openExternal(context, doc.url),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, color: Colors.white),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: InteractiveViewer(
+                child: Image.network(
+                  doc.url,
+                  fit: BoxFit.contain,
+                  loadingBuilder: (_, child, progress) => progress == null
+                      ? child
+                      : const Padding(
+                    padding: EdgeInsets.all(40),
+                    child: CircularProgressIndicator(color: kPrimary),
+                  ),
+                  errorBuilder: (_, __, ___) => const Padding(
+                    padding: EdgeInsets.all(40),
+                    child: Text('Image load nahi ho payi'),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  IconData _iconFor(StaffDocument doc) {
+    if (doc.isPdf) return Icons.picture_as_pdf;
+    if (doc.isImage) return Icons.image_outlined;
+    if (['doc', 'docx'].contains(doc.extension)) return Icons.description;
+    return Icons.insert_drive_file_outlined;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (documents.isEmpty) {
+      return Center(
+        child: Text('No documents uploaded',
+            style: TextStyle(color: Colors.grey[500])),
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.all(14),
+      itemCount: documents.length,
+      itemBuilder: (_, i) {
+        final doc = documents[i];
+        return Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            boxShadow: [
+              BoxShadow(
+                  color: Colors.black.withOpacity(0.05),
+                  blurRadius: 4,
+                  offset: const Offset(0, 2))
+            ],
+          ),
+          child: ListTile(
+            onTap: () => _onTap(context, doc),
+            contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            leading: Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: kPrimaryLight,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: doc.isImage
+                  ? ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Image.network(
+                  doc.url,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) =>
+                      Icon(_iconFor(doc), color: kPrimary),
+                ),
+              )
+                  : Icon(_iconFor(doc), color: kPrimary),
+            ),
+            title: Text(
+              doc.title.trim().isEmpty ? 'N/A' : doc.title,
+              style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14,
+                  color: kValueColor),
+            ),
+            subtitle: Text(
+              doc.extension.isEmpty ? 'FILE' : doc.extension.toUpperCase(),
+              style: const TextStyle(fontSize: 11, color: kLabelColor),
+            ),
+            trailing: Icon(
+              doc.isImage ? Icons.visibility_outlined : Icons.open_in_new,
+              color: kPrimary,
+              size: 20,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

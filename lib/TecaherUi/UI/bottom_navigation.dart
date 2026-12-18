@@ -27,6 +27,7 @@ import '../../splash_sreen.dart';
 import '../../strings.dart';
 import '../UI/Dashboard/HomeScreen%20.dart';
 import 'AdminMsg/AdminTabScreen/admin_tab_screen.dart';
+import 'AdminSmsGroupScreen/admin_sms_group_screen.dart';
 import 'AdminTimeTable/admin_time_table.dart';
 import 'AllStudents/all_students.dart';
 import 'AlumniDashBoard/AlumniAdminTabScreen/alumni_admin_tab_screen.dart';
@@ -38,6 +39,7 @@ import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'BirthdayScreen/birthday_screen.dart';
 import 'ClassTeacher/class_teacher.dart';
+import 'DashBoardMesageScreen/dasboard_message_screen.dart';
 import 'FreeTeachers/free_teacher.dart';
 import 'MasterSearch/master_report_screen.dart';
 import 'Notice/notice.dart';
@@ -71,6 +73,8 @@ class _BottomNavBarScreenState extends State<TeacherBottomNavBarScreen> {
   int? messageSendPermissionsApp;
 
   int? messageCount;
+  int? totalmessageCount;
+  int? smsCount;
   int? vacanciesCount;
   int? alumniCount;
   int? feesCount;
@@ -88,6 +92,7 @@ class _BottomNavBarScreenState extends State<TeacherBottomNavBarScreen> {
   ];
 
   void _onItemTapped(int index) {
+    if (index == _selectedIndex) return;
     setState(() {
       _selectedIndex = index;
     });
@@ -137,10 +142,12 @@ class _BottomNavBarScreenState extends State<TeacherBottomNavBarScreen> {
         final data = json.decode(response.body)['data'];
         setState(() {
           messageCount = _toInt(data['message_count']);
+          totalmessageCount = _toInt(data['total_message']);
           vacanciesCount = _toInt(data['vacancies_count']);
           alumniCount = _toInt(data['alumni_count']);
           assignmentCount = _toInt(data['assignment_count']);
           feesCount = _toInt(data['fee_count']);
+          smsCount = _toInt(data['group_message_unread']);
 
           // ✅ if API has gallery_count then use it, else keep previous or 0
           galleryCount = data.containsKey('photo_count')
@@ -872,10 +879,7 @@ class _BottomNavBarScreenState extends State<TeacherBottomNavBarScreen> {
                               ),
                             ),
 
-                          if (int.tryParse(
-                                teacherData?['role_manual'].toString() ?? '',
-                              ) ==
-                              2)
+                          if (int.tryParse(teacherData?['role_manual'].toString() ?? '',) == 2)
                             ListTile(
                               title: Text(
                                 'Staff Profile',
@@ -1334,7 +1338,7 @@ class _BottomNavBarScreenState extends State<TeacherBottomNavBarScreen> {
 
                           _drawerTile(
                             title: 'Messages',
-                            badgeValue: messageCount ?? 0,
+                            badgeValue: totalmessageCount ?? 0,
                             iconBox: Container(
                               height: 20,
                               width: 20,
@@ -1347,10 +1351,13 @@ class _BottomNavBarScreenState extends State<TeacherBottomNavBarScreen> {
                                 context,
                                 MaterialPageRoute(
                                   builder: (context) {
-                                    return AdminMsgTabScreen(
-                                      messageSendPermissionsApp:
-                                          messageSendPermissionsApp,
-                                    );
+                                    // return AdminMsgTabScreen(
+                                    //   messageSendPermissionsApp:
+                                    //       messageSendPermissionsApp,
+                                    // );
+
+                                    return SmsDashboardScreen(messageSendPermissionsApp: messageSendPermissionsApp);
+
                                   },
                                 ),
                               );
@@ -1359,7 +1366,45 @@ class _BottomNavBarScreenState extends State<TeacherBottomNavBarScreen> {
                             },
                           ),
 
-                          Padding(
+                          // Padding(
+                          //   padding: EdgeInsets.only(left: 8, right: 8),
+                          //   child: Divider(
+                          //     height: 1,
+                          //     color: Colors.grey.shade300,
+                          //     thickness: 1,
+                          //   ),
+                          // ),
+                          // // if (int.tryParse(teacherData?['role_manual'].toString() ?? '',) == 2)
+                          //
+                          //
+                          // _drawerTile(
+                          //   title: 'SMS Group',
+                          //   badgeValue: smsCount ?? 0,
+                          //   iconBox: Container(
+                          //     height: 20,
+                          //     width: 20,
+                          //     color: AppColors.primary,
+                          //     child: const Icon(
+                          //       Icons.groups,
+                          //       size: 25,
+                          //       color: Colors.white,
+                          //     ),
+                          //   ),
+                          //   onTap: () async {
+                          //     Navigator.pop(context);
+                          //     await Navigator.push(
+                          //       context,
+                          //       MaterialPageRoute(
+                          //         builder: (context) => const SmsGroupScreen(),
+                          //       ),
+                          //     );
+                          //     if (!mounted) return;
+                          //     await _refreshCounts();
+                          //   },
+                          // ),
+
+
+                            Padding(
                             padding: EdgeInsets.only(left: 8, right: 8),
                             child: Divider(
                               height: 1,

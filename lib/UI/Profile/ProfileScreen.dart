@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'dart:convert';
 import '../../constants.dart';
 import '../../utils/date_time_utils.dart';
+import '../../utils/session_guard.dart';
 import '../Auth/login_student_userlist.dart';
 import '../LogoutUserList/logout_user_list.dart';
 import '/UI/Auth/login_screen.dart';
@@ -32,6 +33,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       vsync: this,
     );
     fetchProfileData();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      SessionGuard.check(context);
+    });
   }
 
   @override

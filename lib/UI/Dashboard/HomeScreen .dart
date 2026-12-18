@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:ui';
 import 'package:avi/HexColorCode/HexColor.dart';
 import 'package:avi/UI/Attendance/AttendanceScreen.dart';
+import 'package:avi/utils/session_guard.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:carousel_slider_plus/carousel_slider_plus.dart';
 import 'package:confetti/confetti.dart';
@@ -24,6 +25,7 @@ import '../../TecaherUi/UI/Notice/notice.dart';
 import '../../constants.dart';
 import '../Assignment/assignment.dart';
 import '../Auth/login_screen.dart';
+import '../DashboardMessage/dashboard_massage.dart';
 import '../Fees/FeesScreen.dart';
 import '../Gallery/Album/album.dart' show GalleryScreen;
 import '../Leaves/leaves_tab.dart';
@@ -71,9 +73,9 @@ class DashboardData {
 final apiServiceProvider = Provider<ApiService>((ref) => ApiService());
 
 final dashboardDataProvider =
-    StateNotifierProvider<DashboardDataNotifier, AsyncValue<DashboardData>>(
+StateNotifierProvider<DashboardDataNotifier, AsyncValue<DashboardData>>(
       (ref) => DashboardDataNotifier(ref.read(apiServiceProvider)),
-    );
+);
 
 class DashboardDataNotifier extends StateNotifier<AsyncValue<DashboardData>> {
   final ApiService _apiService;
@@ -122,15 +124,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   int? messageSendPermissionsApp;
 
   int? messageCount;
+  int? totalmessageCount;
   int? feesCount;
   int? assignmentCount;
   int? galleryCount;
+  bool groupMessageStatus = false; // ✅ API se aayega
 
   late CleanCalendarController calendarController;
   List<Map<String, dynamic>> get items => [
     {'name': 'Assignments', 'image': 'assets/assignments.png', 'count': assignmentCount ?? 0},
     {'name': 'Time Table', 'image': 'assets/watch.png', 'count': 0},
-    {'name': 'Messages', 'image': 'assets/message_home.png', 'count': messageCount ?? 0},
+    {'name': 'Messages', 'image': 'assets/message_home.png', 'count': totalmessageCount ?? 0},
     {'name': 'Attendance', 'image': 'assets/calendar_attendance.png', 'count': 0},
 
     // ✅ Fees: agar count > 0 to number, warna 0
@@ -156,6 +160,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       ref.read(dashboardDataProvider.notifier).fetchDashboardData();
+      SessionGuard.check(context);
     });
 
     updateDatetime();
@@ -273,36 +278,39 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
       /// ⭐⭐⭐ MOST IMPORTANT PART ⭐⭐⭐
       if (response.statusCode == 440) {
-        showSessionExpiredDialog(context);
+        if (mounted) showSessionExpiredDialog(context);
         return;
       }
 
-      if (response.statusCode == 200) {
-        final Map<String, dynamic> decoded = json.decode(response.body);
+      if (response.statusCode != 200) return;
 
-        final Map<String, dynamic> data =
-        Map<String, dynamic>.from(decoded['data'] ?? {});
+      final Map<String, dynamic> decoded = json.decode(response.body);
+      final Map<String, dynamic> data =
+      Map<String, dynamic>.from(decoded['data'] ?? {});
 
-        applyDashboardCounts(data);
+      // ✅ group_message_status sabse pehle parse (nested bhi mil jayega)
+      final rawStatus = _findKey(decoded, 'group_message_status');
+      final status = _toBool(rawStatus);
+      debugPrint('HOME group_message_status raw=$rawStatus => $status');
 
-        setState(() {
-          final permissions = (data['permisions'] ?? []) as List;
+      final permissions = (data['permisions'] ?? []) as List;
 
-          messageViewPermissionsApp =
-              (permissions.isNotEmpty
-                  ? (permissions[0]['app_status'] as num?)?.toInt()
-                  : 0) ??
-                  0;
+      if (!mounted) return;
 
-          messageSendPermissionsApp =
-              (permissions.length > 1
-                  ? (permissions[1]['app_status'] as num?)?.toInt()
-                  : 0) ??
-                  0;
-        });
-      }
-    } catch (e) {
+      applyDashboardCounts(data);
+
+      setState(() {
+        groupMessageStatus = status;
+
+        // ✅ String / int dono safe
+        messageViewPermissionsApp =
+        permissions.isNotEmpty ? _toInt(permissions[0]['app_status']) : 0;
+        messageSendPermissionsApp =
+        permissions.length > 1 ? _toInt(permissions[1]['app_status']) : 0;
+      });
+    } catch (e, st) {
       debugPrint('Error fetching data: $e');
+      debugPrint('$st');
     }
   }
 
@@ -333,17 +341,44 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   void applyDashboardCounts(Map<String, dynamic> data) {
     setState(() {
       messageCount = _toInt(data['message_count']);
+      totalmessageCount = _toInt(data['total_message']);
       assignmentCount = _toInt(data['assignment_count']);
       feesCount = _toInt(data['fee_count']);
 
-      galleryCount = _toInt(data['photo_count']) ?? 0;
+      galleryCount = _toInt(data['photo_count']);
     });
   }
 
   int _toInt(dynamic v) {
     if (v == null) return 0;
     if (v is int) return v;
+    if (v is num) return v.toInt();
     return int.tryParse(v.toString()) ?? 0;
+  }
+
+  // ✅ bool / "true" / "1" / 1 sab handle
+  bool _toBool(dynamic v) {
+    if (v is bool) return v;
+    if (v is num) return v == 1;
+    final s = v?.toString().trim().toLowerCase();
+    return s == 'true' || s == '1';
+  }
+
+  // ✅ JSON me kahin bhi (nested) key dhoondh lo
+  dynamic _findKey(dynamic node, String key) {
+    if (node is Map) {
+      if (node.containsKey(key)) return node[key];
+      for (final v in node.values) {
+        final r = _findKey(v, key);
+        if (r != null) return r;
+      }
+    } else if (node is List) {
+      for (final v in node) {
+        final r = _findKey(v, key);
+        if (r != null) return r;
+      }
+    }
+    return null;
   }
 
   Future<void> _refreshDashboardCounts() async {
@@ -557,14 +592,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
                 );
               } else if (items[index]['name'] == 'Messages') {
+                // await Navigator.push(
+                //   context,
+                //   MaterialPageRoute(
+                //     builder: (context) {
+                //       return StudentMsgTabScreen(
+                //         messageSendPermissionsApp: messageSendPermissionsApp,
+                //       );
+                //     },
+                //   ),
+                // );
+                // ✅ group_message_status ke hisaab se screen
                 await Navigator.push(
                   context,
                   MaterialPageRoute(
-                    builder: (context) {
-                      return StudentMsgTabScreen(
-                        messageSendPermissionsApp: messageSendPermissionsApp,
-                      );
-                    },
+                    builder: (context) => groupMessageStatus
+                    // ✅ true → purana screen
+                        ? DashboardMessageScreen(
+                      messageSendPermissionsApp: messageSendPermissionsApp,
+                    )
+                    // ✅ false → nayi screen
+                        : StudentMsgTabScreen(
+                      messageSendPermissionsApp: messageSendPermissionsApp,
+                    ),
                   ),
                 );
                 await _refreshDashboardCounts();
@@ -1101,10 +1151,10 @@ class _BirthdayCardState extends ConsumerState<BirthdayCard>
         if (isStudent) {
           final s = (item['student'] as Map<String, dynamic>);
           final academicClass =
-              (item['academic_class'] as Map<String, dynamic>);
+          (item['academic_class'] as Map<String, dynamic>);
           final section = (item['section'] as Map<String, dynamic>);
           name =
-              '${(s['student_name'] ?? '').toString()}\n(${academicClass['title']}(${section['title']}))';
+          '${(s['student_name'] ?? '').toString()}\n(${academicClass['title']}(${section['title']}))';
           imageUrl = (s['picture_data'] ?? '').toString();
           roleText = 'Student';
         } else {
@@ -1163,24 +1213,24 @@ class _BirthdayCardState extends ConsumerState<BirthdayCard>
                               borderRadius: BorderRadius.circular(20.r),
                               child: (imageUrl.isNotEmpty)
                                   ? CachedNetworkImage(
-                                      imageUrl: imageUrl,
-                                      fit: BoxFit.fill,
-                                      errorWidget: (context, url, error) =>
-                                          Icon(
-                                            Icons.cake,
-                                            size: 60.sp,
-                                            color: Colors.orangeAccent,
-                                          ),
-                                    )
-                                  : Container(
-                                      color: Colors.white,
-                                      alignment: Alignment.center,
-                                      child: Icon(
-                                        isStudent ? Icons.school : Icons.badge,
-                                        size: 60.sp,
-                                        color: Colors.orangeAccent,
-                                      ),
+                                imageUrl: imageUrl,
+                                fit: BoxFit.fill,
+                                errorWidget: (context, url, error) =>
+                                    Icon(
+                                      Icons.cake,
+                                      size: 60.sp,
+                                      color: Colors.orangeAccent,
                                     ),
+                              )
+                                  : Container(
+                                color: Colors.white,
+                                alignment: Alignment.center,
+                                child: Icon(
+                                  isStudent ? Icons.school : Icons.badge,
+                                  size: 60.sp,
+                                  color: Colors.orangeAccent,
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -1257,7 +1307,7 @@ class _BirthdayCardState extends ConsumerState<BirthdayCard>
         );
       },
       loading: () =>
-          const Center(child: CupertinoActivityIndicator(radius: 20)),
+      const Center(child: CupertinoActivityIndicator(radius: 20)),
       error: (error, _) => const SizedBox(),
     );
   }
@@ -1640,7 +1690,7 @@ class _SessionExpiredDialogContentState
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Icon(
-                               Icons.verified,
+                              Icons.verified,
                               size: 14.sp,
                               color: deepRed,
                             ),

@@ -9,6 +9,7 @@ import '../../AlumniUserBottombarPage/alumni_user_bottombar_page.dart';
 import '../../NewUserBottombarPage/new_user_bottombar_page.dart';
 import '../../TecaherUi/UI/bottom_navigation.dart';
 import '../ChangePassword/change_password.dart';
+import '../ForgotPassword/forgot_password.dart';
 import '/constants.dart';
 import '../../strings.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -174,7 +175,7 @@ class _LoginPageState extends State<LoginPage> {
           loginHistory = await _getStoredLoginList();
           for (var student in loginStudent) {
             bool exists = loginHistory.any(
-              (s) => s['student_id'] == student['student_id'],
+                  (s) => s['student_id'] == student['student_id'],
             );
             if (!exists) loginHistory.insert(0, student);
           }
@@ -335,7 +336,7 @@ class _LoginPageState extends State<LoginPage> {
         loginHistory = await _getStoredLoginList();
         for (var student in loginStudent) {
           bool exists = loginHistory.any(
-            (s) => s['student_id'] == student['student_id'],
+                (s) => s['student_id'] == student['student_id'],
           );
           if (!exists) loginHistory.insert(0, student);
         }
@@ -682,6 +683,34 @@ class _LoginPageState extends State<LoginPage> {
                               Text(
                                 'Remember Me',
                                 style: TextStyle(fontSize: 14.sp),
+                              ),
+                              const Spacer(),
+                              TextButton(
+                                onPressed: () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) => ForgotPasswordScreen(
+                                        initialUserId: _emailController.text.trim(),
+                                      ),
+                                    ),
+                                  );
+                                },
+
+                                style: TextButton.styleFrom(
+                                  padding: EdgeInsets.zero,
+                                  minimumSize: const Size(0, 0),
+                                  tapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                child: Text(
+                                  'Forgot Password?',
+                                  style: TextStyle(
+                                    fontSize: 13.sp,
+                                    color: AppColors.secondary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
                               ),
                             ],
                           ),

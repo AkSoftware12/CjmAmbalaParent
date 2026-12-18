@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 
 import '../../CommonCalling/data_not_found.dart';
+import '../../utils/session_guard.dart';
 
 class LibraryScreen extends StatefulWidget {
   final String appBar;
@@ -61,6 +62,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     searchableDropdownController2 = SearchableDropdownController<int>();
 
     _init();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      SessionGuard.check(context);
+    });
   }
 
   Future<void> _init() async {

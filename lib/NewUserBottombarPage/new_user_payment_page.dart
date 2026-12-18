@@ -577,7 +577,7 @@ class _NewUserPaymentScreenState extends State<NewUserPaymentScreen> {
       const String userContactNo = "8888888888";
 
       //Json data for sending to atom server
-      String jsonData = '{"payInstrument":{"headDetails":{"version":"OTSv1.1","api":"AUTH","platform":"FLASH"},"merchDetails":{"merchId":"712303","userId":"712303","password":"4139f20c","merchTxnId":"$createOrderId","merchTxnDate":"$txnDate"},"payDetails":{"amount":"${studentData!['admission_fees']}","product":"$productId","custAccNo":"639827","txnCurrency":"INR"},"custDetails":{"custEmail":"${studentData!['email'].toString()}","custMobile":"${studentData!['contact'].toString()}"},  "extras": {"udf1":"${studentData?['unique_id'].toString()}","udf2":"$createOrderId","udf3":"","udf4":"udf4","udf5":"udf5"}}}';
+      String jsonData = '{"payInstrument":{"headDetails":{"version":"OTSv1.1","api":"AUTH","platform":"FLASH"},"merchDetails":{"merchId":"712303","userId":"712303","password":"4139f20c","merchTxnId":"$createOrderId","merchTxnDate":"$txnDate"},"payDetails":{"amount":"${studentData!['admission_fees']}","product":"$productId","custAccNo":"639827","txnCurrency":"INR"},"custDetails":{"custEmail":"${studentData!['email'].toString()}","custMobile":"${studentData!['contact'].toString()}"},  "extras": {"udf1":"${studentData?['unique_id'].toString()}","udf2":"$createOrderId","udf3":"${studentData!['name'].toString()}","udf4":"${studentData!['father_name'].toString()}","udf5":"udf5"}}}';
 
       final String encDataR = await encrypt(jsonData);
       final response = await http.post(

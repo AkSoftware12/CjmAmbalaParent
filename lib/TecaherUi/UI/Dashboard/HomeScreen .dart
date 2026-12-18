@@ -19,6 +19,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:html/parser.dart' as html_parser;
 import '../../../HexColorCode/HexColor.dart';
+import '../../../utils/session_guard.dart';
 import '../../../UI/Dashboard/HomeScreen .dart';
 import '../../../UI/Gallery/Album/album.dart';
 import '../../../UI/Library/LibraryScreen.dart';
@@ -26,6 +27,7 @@ import '../../../constants.dart';
 import '../AdminMsg/AdminTabScreen/admin_tab_screen.dart';
 import '../AdminTimeTable/admin_time_table.dart';
 import '../Assignment/assignment.dart';
+import '../DashBoardMesageScreen/dasboard_message_screen.dart';
 import '../HomeWork/home_work.dart';
 import '../Notice/notice.dart';
 import '../Subject/subject.dart';
@@ -129,6 +131,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   int? messageSendPermissionsApp;
 
   int messageCount = 0;
+  int totalmessageCount = 0;
   int noticeCount = 0;
   int photoCount = 0;
   int videoCount = 0;
@@ -149,7 +152,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     {
       'name': 'Messages',
       'image': 'assets/message_home.png',
-    'count':  messageCount??0
+    'count':  totalmessageCount??0
     },
     // {
     //   'name': 'Attendance',
@@ -184,6 +187,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     fetchBannerData();
     fetchData();
     updateDatetime();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      SessionGuard.check(context);
+    });
   }
 
   Future<void> updateDatetime() async {
@@ -270,6 +277,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
         setState(() {
           messageCount = _toInt(data['message_count']);
+          totalmessageCount = _toInt(data['total_message']);
           noticeCount = _toInt(data['notice']);
           photoCount = _toInt(data['photo_count']);
           videoCount = _toInt(data['video_count']);
@@ -522,7 +530,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   context,
                   MaterialPageRoute(
                     builder: (context) {
-                      return AdminMsgTabScreen(messageSendPermissionsApp: messageSendPermissionsApp);
+                      // return AdminMsgTabScreen(messageSendPermissionsApp: messageSendPermissionsApp);
+                      return SmsDashboardScreen(messageSendPermissionsApp: messageSendPermissionsApp);
                     },
                   ),
                 );

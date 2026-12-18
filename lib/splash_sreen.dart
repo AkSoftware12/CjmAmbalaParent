@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:io';
 import 'package:avi/NewUserBottombarPage/new_user_bottombar_page.dart';
 import 'package:flutter/material.dart';
@@ -15,6 +15,7 @@ import 'HexColorCode/HexColor.dart';
 import 'TecaherUi/UI/bottom_navigation.dart';
 import 'UI/Auth/login_screen.dart';
 import 'UI/bottom_navigation.dart';
+import 'utils/session_guard.dart';
 
 class SplashScreen extends StatefulWidget {
   @override
@@ -62,48 +63,52 @@ class _SplashScreenState extends State<SplashScreen> {
     if (connectivityResult == ConnectivityResult.none) {
       setState(() => _isConnected = false);
       _showNoInternetDialog();
+      return;
+    }
+
+    setState(() => _isConnected = true);
+
+    final sessionOk = await SessionGuard.check(context);
+    if (!mounted || !sessionOk) return;
+
+    if (token != null && token.isNotEmpty) {
+      print('CheckToken:$token');
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => BottomNavBarScreen(initialIndex: 0),
+        ),
+      );
+    } else if (newUsertoken != null && newUsertoken.isNotEmpty) {
+      print('CheckNewToken:$newUsertoken');
+
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => NewUserBottombarPage()),
+      );
+    } else if (teacherToken != null && teacherToken.isNotEmpty) {
+      print('CheckNTeacherToken:$teacherToken');
+
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (context) => TeacherBottomNavBarScreen(initialIndex: 0),
+        ),
+      );
+    } else if (alumniToken != null && alumniToken.isNotEmpty) {
+      print('CheckAlumniToken:$alumniToken');
+
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (context) => AlumniUserBottombarPage(),
+        ),
+      );
     } else {
-      setState(() => _isConnected = true);
-
-      if (token != null && token.isNotEmpty) {
-        print('CheckToken:$token');
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(
-            builder: (_) => BottomNavBarScreen(initialIndex: 0),
-          ),
-        );
-      } else if (newUsertoken != null && newUsertoken.isNotEmpty) {
-        print('CheckNewToken:$newUsertoken');
-
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (_) => NewUserBottombarPage()),
-        );
-      } else if (teacherToken != null && teacherToken.isNotEmpty) {
-        print('CheckNTeacherToken:$teacherToken');
-
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(
-            builder: (context) => TeacherBottomNavBarScreen(initialIndex: 0),
-          ),
-        );
-      } else if (alumniToken != null && alumniToken.isNotEmpty) {
-        print('CheckAlumniToken:$alumniToken');
-
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(
-            builder: (context) => AlumniUserBottombarPage(),
-          ),
-        );
-      } else {
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (_) => LoginPage()),
-        );
-      }
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => LoginPage()),
+      );
     }
   }
 
@@ -254,7 +259,7 @@ class CustomUpgradeDialog extends StatelessWidget {
               ),
               SizedBox(height: 10.sp),
               Text(
-                "🚀 New Update Available!",
+                "ðŸš€ New Update Available!",
                 style: GoogleFonts.poppins(
                   color: Colors.white,
                   fontSize: 16.sp,
@@ -322,7 +327,7 @@ class CustomUpgradeDialog extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              "• ",
+                              "â€¢ ",
                               style: GoogleFonts.poppins(
                                 color: Colors.white,
                                 fontSize: 12.sp,

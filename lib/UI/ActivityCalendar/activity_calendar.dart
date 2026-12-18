@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 
 import '../../HexColorCode/HexColor.dart';
 import '../../constants.dart';
+import '../../utils/session_guard.dart';
 
 class CalendarScreen extends StatefulWidget {
   final String title;
@@ -49,6 +50,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
     if (_selectedDay.isAfter(_lastDay)) _selectedDay = _lastDay;
 
     _fetchEvents();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      SessionGuard.check(context);
+    });
   }
 
   DateTime _normalize(DateTime d) => DateTime(d.year, d.month, d.day);

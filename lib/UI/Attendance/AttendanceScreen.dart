@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:table_calendar/table_calendar.dart';
 
 import '../../constants.dart';
+import '../../utils/session_guard.dart';
 import '../Auth/login_screen.dart';
 
 class AttendanceCalendarScreen extends StatefulWidget {
@@ -55,6 +56,10 @@ class _AttendanceCalendarScreenState extends State<AttendanceCalendarScreen> {
   void initState() {
     super.initState();
     _fetchAttendance();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      SessionGuard.check(context);
+    });
   }
 
   DateTime _normalize(DateTime d) => DateTime(d.year, d.month, d.day);

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../HexColorCode/HexColor.dart';
+import '../../../utils/session_guard.dart';
 import 'AttendanceSummary/attendance_summary.dart';
 import 'attendance_report.dart';
 import 'mark_attendance.dart';
@@ -22,6 +23,10 @@ class _AttendanceTabScreenState extends State<AttendanceTabScreen> with SingleTi
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      SessionGuard.check(context);
+    });
   }
 
   @override
